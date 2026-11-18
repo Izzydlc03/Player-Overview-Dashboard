@@ -16,9 +16,10 @@ can't confidently match have no "prior" block (the dashboard shows zeros).
 Re-run after rosters change. This script writes the all-zero shell, so once games
 have been played follow it with `python3 build_data.py 2026-27`, which merges the
 scraped games from the 2026-27/ CSVs back into this file (rosters, schedule and
-prior stats are kept). Refresh those CSVs first with run_season.py:
+prior stats are kept). Refresh those CSVs first with the ESPN scraper (all 12 teams
+from one source):
 
-    python3 run_season.py 2026-27 --out-dir 2026-27 --teams ucsd,ucirvine,calpoly,csub,csuf,csun,lbsu,ucr,ucsb,cbu,sacstate,utahvalley
+    python3 espn_scraper.py 2026-27
     python3 build_data.py 2026-27
 """
 import csv
