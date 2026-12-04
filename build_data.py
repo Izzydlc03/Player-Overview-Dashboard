@@ -77,6 +77,17 @@ def opp_display(raw_name, season):
     return meta["name"] if meta and in_season(meta, season) else raw_name
 
 
+def overtime_points(analysis):
+    """Points scored in overtime periods (ot1_*, ot2_*, ...), from made FG/3PT/FT splits."""
+    total = 0
+    for key, value in analysis.items():
+        m = re.fullmatch(r"ot\d*_(fg|3p|ft)", key or "")
+        if m and re.fullmatch(r"\d+-\d+", (value or "").strip()):
+            made = int(value.split("-")[0])
+            total += {"fg": 2, "3p": 1, "ft": 1}[m.group(1)] * made
+    return total
+
+
 def pct(made, attempted):
     return (made / attempted * 100) if attempted > 0 else 0
 
@@ -200,7 +211,9 @@ def build_season(season_dir, season):
                 "benchPts": num(analysis.get("bench_pts"), int),
             })
             quarters = quarter_points(analysis)
-            if quarters is not None:
+            # Only trust quarter splits that add up to the final score (with any OT points);
+            # a game with no play-by-play has "0-0" splits that would otherwise read as 0-0-0-0.
+            if quarters is not None and sum(quarters) + overtime_points(analysis) == pf:
                 games[-1]["quarterPoints"] = quarters
 
         players = []

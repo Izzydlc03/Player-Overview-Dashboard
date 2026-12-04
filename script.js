@@ -20,7 +20,7 @@ const SEASON_CACHE = {};
 const BART_CACHE = {};
 const BART_PLAYER_CACHE = {};
 const ARCHETYPE_CACHE = {};
-const DATA_VERSION = '20261111-played-games';
+const DATA_VERSION = '20261204-espn-games';
 const CURRENT_ROSTER_SEASON = '2026-27';
 const OFFICIAL_ROSTER_CACHE = {};
 let lastSeasonPlayerRows = null;
@@ -1495,9 +1495,13 @@ function seededVal(seedStr, min, max){
 }
 
 /* Made-up quarter-by-quarter scoring split that sums to the team's PPG. */
+function hasQuarterPoints(g){ return Array.isArray(g.quarterPoints) && g.quarterPoints.length === 4; }
 function quarterAverages(team){
-  if(team.games.length && team.games.every(g => Array.isArray(g.quarterPoints) && g.quarterPoints.length === 4)){
-    return [0,1,2,3].map(idx => avg(team.games.reduce((sum, g) => sum + g.quarterPoints[idx], 0), team.games.length));
+  // Real quarter scores, averaged over the games that have them (a game with no
+  // play-by-play has none, and is left out rather than counted as zeros).
+  const withQ = team.games.filter(hasQuarterPoints);
+  if(withQ.length){
+    return [0,1,2,3].map(idx => avg(withQ.reduce((sum, g) => sum + g.quarterPoints[idx], 0), withQ.length));
   }
   const ppg = seasonTotals(team).ppg;
   const weights = [0,1,2,3].map(q => 0.85 + seededVal(team.short+'q'+q, 0, 0.3));
@@ -1973,7 +1977,7 @@ function viewOverview(){
         <div id="trend-holder">${noGames ? emptyChart : lineChart(team.games, 360, 190)}</div>
       </div>
       <div class="card">
-        <div class="card-title"><h3>Average Points per Quarter</h3><span class="hint">Season</span></div>
+        <div class="card-title"><h3>Average Points per Quarter</h3><span class="hint">${(()=>{ const nq = team.games.filter(hasQuarterPoints).length; return nq && nq < team.games.length ? `Season · ${nq} of ${team.games.length} games` : 'Season'; })()}</span></div>
         ${noGames ? emptyChart : quarterBarChart(quarters, 360, 190)}
       </div>
       <div class="card">
@@ -2034,13 +2038,21 @@ function viewGameLog(){
      schedule: every scheduled date with no played game yet. Before the first game that is just
      the schedule; completed seasons have no schedule, so they list only played games. */
   const playedDates = new Set(team.games.map(g=>g.date));
-  const upcoming = (team.schedule || []).filter(g=>!playedDates.has(g.date)).map(g=>({
+  /* A scheduled date on or before the latest game anywhere in the season's data, with no
+     result for this team, was not played as a counted game (exhibition, postponed or
+     canceled): list it as "No result", not as upcoming. */
+  const gamesThrough = Object.values(SEASON_CACHE[state.season] || {})
+    .reduce((m, t)=>(t.games || []).reduce((mm, g)=>g.date > mm ? g.date : mm, m), '');
+  const unplayed = (team.schedule || []).filter(g=>!playedDates.has(g.date));
+  const toRow = (g, noResult)=>({
     date:g.date, opp:g.opp, home:g.home==='home', locCode:g.home==='home' ? 'H' : g.home==='away' ? 'A' : 'N',
-    scheduled:true, time:g.time, conf:g.conf, pf:0, pa:0, win:false, fgm:0, fga:0, reb:0, ast:0, to:0,
-  }));
+    scheduled:true, noResult, time:g.time, conf:g.conf, pf:0, pa:0, win:false, fgm:0, fga:0, reb:0, ast:0, to:0,
+  });
+  const notCounted = unplayed.filter(g=>gamesThrough && g.date <= gamesThrough).map(g=>toRow(g, true));
+  const upcoming = unplayed.filter(g=>!(gamesThrough && g.date <= gamesThrough)).map(g=>toRow(g, false));
   const scheduled = !team.games.length && upcoming.length > 0;   // nothing played yet
   const inProgress = team.games.length > 0 && upcoming.length > 0;
-  const sourceGames = [...team.games, ...upcoming];
+  const sourceGames = [...team.games, ...notCounted, ...upcoming];
   let rows = sourceGames.map(g=>({...g, fgpct:pct(g.fgm,g.fga)}));
   const {key,dir} = state.gameSort;
   const sortVal = g => key==='result' ? (g.win?1:0) : key==='loc' ? (g.home?1:0) : key==='opp' ? g.opp : g[key];
@@ -2048,7 +2060,7 @@ function viewGameLog(){
 
   return `
     <div class="card">
-      <div class="card-title"><h3>${team.name} · ${inProgress ? `${team.games.length} played · ${upcoming.length} upcoming` : `${sourceGames.length} ${scheduled ? 'scheduled games' : 'games'}`}</h3><span class="hint">${scheduled ? 'Results and box scores fill in as games are played' : inProgress ? "Click a played game for its box score" : "Click a row for that game's box score"}</span></div>
+      <div class="card-title"><h3>${team.name} · ${inProgress ? `${team.games.length} played · ${upcoming.length} upcoming${notCounted.length ? ` · ${notCounted.length} no result` : ''}` : `${sourceGames.length} ${scheduled ? 'scheduled games' : 'games'}`}</h3><span class="hint">${scheduled ? 'Results and box scores fill in as games are played' : inProgress ? "Click a played game for its box score" : "Click a row for that game's box score"}</span></div>
       <div class="table-wrap">
         <table>
           <thead><tr>${GAME_COLS.map(c=>`<th class="${c.num?'num':''}"><button class="th-sort" data-key="${c.key}">${c.label} ${key===c.key?(dir>0?'↑':'↓'):''}</button></th>`).join('')}</tr></thead>
@@ -2059,7 +2071,9 @@ function viewGameLog(){
                 <td class="muted">${g.date}</td>
                 <td class="rowname">${g.opp}${g.conf ? ' <span class="muted">· Conf</span>' : ''}</td>
                 <td class="muted">${g.locCode || (g.home?'H':'A')}</td>
-                <td>${g.scheduled
+                <td>${g.noResult
+                  ? `<span class="muted" title="No result in the game data: exhibition, postponed or canceled. Not counted in the record or stats.">No result*</span>`
+                  : g.scheduled
                   ? `<span class="muted">${g.time || 'TBD'}</span>`
                   : `<span class="pill ${g.win?'win':'loss'}">${g.win?'W':'L'}</span> <span class="num">${g.pf}–${g.pa}</span>`}</td>
                 <td class="num">${g.scheduled ? '—' : g.fgpct.toFixed(1)+'%'}</td>
@@ -2081,6 +2095,7 @@ function viewGameLog(){
           </tbody>
         </table>
       </div>
+      ${notCounted.length ? `<div class="hint" style="margin-top:8px;">* No result in the game data: an exhibition, or a game that was postponed or canceled. Not counted in the record or stats.</div>` : ''}
     </div>
   `;
 }
