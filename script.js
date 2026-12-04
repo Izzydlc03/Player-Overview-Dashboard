@@ -20,7 +20,7 @@ const SEASON_CACHE = {};
 const BART_CACHE = {};
 const BART_PLAYER_CACHE = {};
 const ARCHETYPE_CACHE = {};
-const DATA_VERSION = '20261204-espn-games';
+const DATA_VERSION = '20261204-bart-2027';
 const CURRENT_ROSTER_SEASON = '2026-27';
 const OFFICIAL_ROSTER_CACHE = {};
 let lastSeasonPlayerRows = null;
@@ -274,7 +274,9 @@ async function loadBartRatings(season){
 }
 
 function bartPlayerKey(teamName, playerName){
-  return `${normTeamName(teamName)}::${normalizePlayerName(playerName)}`;
+  // Accent-insensitive on both sides: Bart writes "Nazario" where rosters write "Nazário".
+  const name = normalizePlayerName(playerName).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return `${normTeamName(teamName)}::${name}`;
 }
 
 async function loadBartPlayerStats(season){
@@ -292,14 +294,18 @@ async function loadBartPlayerStats(season){
           const tpm = Number(row.tpm || 0);
           const tpa = Number(row.tpa || 0);
           const nonRimAtt = midatt + tpa;
-          const orbPct = possessionRatePercent(row.orb_pct, 'orb_pct');
-          const drbPct = possessionRatePercent(row.drb_pct, 'drb_pct');
-          const stlPct = possessionRatePercent(row.stl_pct, 'stl_pct');
-          const blkPct = possessionRatePercent(row.blk_pct, 'blk_pct');
+          // Files from fetch_bart_wbb_player_stats.py say rate_scale=percent; older files mix
+          // fractions and percents, so their scale is inferred.
+          const rate = (raw, key) => row.rate_scale === 'percent' ? (Number(raw) || 0) : possessionRatePercent(raw, key);
+          const orbPct = rate(row.orb_pct, 'orb_pct');
+          const drbPct = rate(row.drb_pct, 'drb_pct');
+          const stlPct = rate(row.stl_pct, 'stl_pct');
+          const blkPct = rate(row.blk_pct, 'blk_pct');
           return {
             name: row.name,
             team: row.team,
             conf: row.conf,
+            num: row.num ?? '',
             pos: row.pos || '',
             gp: Number(row.gp || 0),
             mpg: Number(row.mpg || 0),
@@ -315,8 +321,8 @@ async function loadBartPlayerStats(season){
             usage: Number(row.usg || 0) * 100,
             ts: Number(row.ts || 0) * 100,
             efg: Number(row.efg || 0) * 100,
-            astPct: possessionRatePercent(row.ast_pct, 'ast_pct'),
-            toPct: possessionRatePercent(row.to_pct, 'to_pct'),
+            astPct: rate(row.ast_pct, 'ast_pct'),
+            toPct: rate(row.to_pct, 'to_pct'),
             drbPct,
             orbPct,
             stlPct,
@@ -518,6 +524,8 @@ async function loadSeason(season){
       if(!TEAMS[state[key].team].players[state[key].idx]) state[key].idx = 0;
     }
     state.selectedPlayer = state.rosterCardPlayer = state.compareTeamPlayer = null;
+    // Current-season Bart Torvik ratings (D1 games only); empty if not published yet.
+    await Promise.all([loadBartRatings(season), loadBartPlayerStats(season)]);
     applyLastSeasonPlayerStats();
     return;
   }
@@ -3745,11 +3753,32 @@ function bartPlayerFor(teamKey, team, player){
     return BART_PLAYER_CACHE[bartSeasonYear(player.priorStatsSeason)]?.byKey?.[
       bartPlayerKey(player.priorStatsTeam, player.advanced.name)] || null;
   }
+  // A roster-only team (no games imported) keeps "not yet imported" everywhere, so it
+  // does not pick up current-season Bart numbers in some views but not others.
+  if(team?.rosterOnly) return null;
   const playerData = BART_PLAYER_CACHE[bartSeasonYear(state.season)];
   const teamName = player.priorTeam || bartTeamName(teamKey, team);
   return playerData?.byKey?.[bartPlayerKey(teamName, displayPlayerName(player.name))]
     || playerData?.byKey?.[bartPlayerKey(teamName, player.name)]
+    || (player.priorTeam ? null : bartPlayerByJersey(playerData, teamName, player))
     || null;
+}
+
+/* Fallback for nicknames ("Maddie" vs Bart's "Madison"): same team, same jersey, same
+   last name and first names sharing their first three letters, and exactly one such row. */
+function bartPlayerByJersey(playerData, teamName, player){
+  if(!playerData?.rows?.length || player.num === undefined || player.num === null || player.num === '') return null;
+  const parts = n => normalizePlayerName(displayPlayerName(n)).normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(' ').filter(Boolean);
+  const mine = parts(player.name);
+  if(mine.length < 2) return null;
+  const team = normTeamName(teamName);
+  const hits = playerData.rows.filter(row => {
+    if(normTeamName(row.team) !== team || String(row.num) !== String(player.num)) return false;
+    const theirs = parts(row.name);
+    return theirs.length >= 2 && theirs[theirs.length-1] === mine[mine.length-1]
+      && theirs[0].length >= 3 && mine[0].length >= 3 && theirs[0].slice(0,3) === mine[0].slice(0,3);
+  });
+  return hits.length === 1 ? hits[0] : null;
 }
 
 function bartTeamAssistedFgPct(teamKey, team, season = state.season){

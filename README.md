@@ -77,6 +77,19 @@ python3 scripts/import_bart_wbb_player_stats.py 2025-26 --source opponents/overa
 
 The script writes to `data/bart_2026_player_stats.csv`.
 
+Download the 2026-27 player ratings straight from Bart (public JSON) in the same format:
+
+```sh
+python3 scripts/fetch_bart_wbb_player_stats.py 2026-27
+python3 scripts/fetch_bart_wbb_ratings.py 2026-27      # team ratings
+```
+
+These write `data/bart_2027_player_stats.csv` and `data/bart_2027_team_results.csv`.
+Bart's JSON has no column names; the script's mapping was verified against the named
+2025-26 file (see its docstring). Bart rates D1 games only, so its GP can be lower than
+the dashboard's. Players are matched by team and name, else by the same jersey with a
+compatible name (e.g. "Maddie"/"Madison"). Rate columns are flagged `rate_scale=percent`.
+
 ## Big West standings
 
 The Team Overview standings card shows the official conference standings scraped
